@@ -428,6 +428,8 @@ class LockingContract {
                     $record->lock();
 
                     $contract->actingAs($second);
+                    $contract->skipUnlessEditOpensAModal($page, $record);
+
                     Livewire::test($page)
                         ->call('mountAction', 'edit', [], [
                             'recordKey' => (string) $record->getKey(),
@@ -443,6 +445,7 @@ class LockingContract {
                     $record = $contract->makeRecord($page::getResource()::getModel());
 
                     $contract->actingAs($first);
+                    $contract->skipUnlessEditOpensAModal($page, $record);
 
                     $component = Livewire::test($page)->call('mountAction', 'edit', [], [
                         'recordKey' => (string) $record->getKey(),
@@ -454,7 +457,15 @@ class LockingContract {
                     // after the timeout while still looking editable.
                     $contract->age($record, config('fllock.timeout') - 5);
 
+                    // The lock has to be there before the heartbeat, or this
+                    // asserts nothing about renewing it.
+                    expect($component->get('lockedModalRecord'))->not->toBeNull();
+
                     $component->dispatch('fllock::heartbeat');
+
+                    // Past the point where the unrenewed lock would have expired,
+                    // so a heartbeat that renews nothing fails here.
+                    $this->travel(10)->seconds();
 
                     expect($record->fresh()->isLocked())->toBeTrue();
                     expect($record->fresh()->recordLock->isExpired())->toBeFalse();
@@ -690,6 +701,34 @@ class LockingContract {
         $record->fresh()->recordLock?->update([
             'updated_at' => now()->subSeconds($seconds),
         ]);
+    }
+
+    /**
+     * Skips a row-modal test on a list page whose edit row action is a link.
+     *
+     * A resource with an edit page renders its table's edit action as an
+     * `<a href>`: there is no modal, so nothing for the modal guard to lock or
+     * refuse. Filament 5.12.1 stopped mounting such an action over Livewire
+     * (GHSA-qvqf-qc49-v7f8), which turned these tests into a check of a path
+     * the browser never takes -- the refusal one passing whatever fllock did,
+     * the heartbeat one failing whatever it did. Skipped by name rather than
+     * passed, so the count says what was not exercised.
+     */
+    public function skipUnlessEditOpensAModal(string $page, Model $record): void {
+        $action = Livewire::test($page)->instance()->getTable()->getAction('edit');
+
+        if ($action === null) {
+            test()->markTestSkipped("{$page} has no edit row action");
+        }
+
+        $action->record($record);
+
+        $isLink = filled($action->getUrl())
+            && ! (method_exists($action, 'isLivewireClickHandlerEnabled') && $action->isLivewireClickHandlerEnabled());
+
+        if ($isLink) {
+            test()->markTestSkipped("{$page} edits on its own page, not in a modal");
+        }
     }
 
     public function actingAs(Model $user): void {
