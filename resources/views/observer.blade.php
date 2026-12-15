@@ -39,22 +39,38 @@
         // Nothing is unloading, so this is an ordinary Livewire request and it
         // completes normally.
         //
-        // Not when the page's record has just been deleted. Delete on an edit
-        // page redirects, and the release went out on the way: the page and
-        // its relation managers still point at a record that no longer exists,
-        // Filament refuses to hydrate them (a 500 for the page, a 404 for a
-        // relation manager), and Livewire drew its error modal over the list
-        // the redirect landed on. Nothing is lost by skipping it: the lock was
+        // Each component gets its own release, so a component that cannot take
+        // one does not stop the others getting theirs. A broadcast was all or
+        // nothing: a widget whose optional record was simply unset kept the
+        // page's real lock until it expired. $dispatchSelf fires a
+        // non-bubbling event on the component's own element, so a component
+        // that does not listen sends nothing. The releases still go out as one
+        // pooled request.
+        //
+        // Skipped: a component whose record is null, and every component
+        // nested inside it. Delete on an edit page redirects, and the release
+        // went out on the way: the page and its relation managers still point
+        // at a record that no longer exists, Filament refuses to hydrate them
+        // (a 500 for the page, a 404 for a relation manager), and Livewire
+        // drew its error modal over the list the redirect landed on. Filament
+        // sets the page's record to null after the delete action, but the
+        // relation managers were not part of that request, so their snapshots
+        // still hold the old owner record. They render inside the page, which
+        // is how we find them. Nothing is lost by skipping them: the lock was
         // deleted with the record (HasRecordLock), and a modal lock cannot be
-        // open while the delete confirmation is. Livewire serialises a model
-        // that no longer exists as null, which is how the snapshot tells us. A
-        // create page has a null record too, and holds no lock to release.
+        // open while the delete confirmation is. A create page has a null
+        // record too, and holds no lock to release.
         const release = () => {
-            if (Livewire.all().some((component) => component.snapshot?.data?.record === null)) {
-                return
-            }
+            const components = Livewire.all()
+            const gone = components.filter((component) => component.snapshot?.data?.record === null)
 
-            Livewire.dispatch('fllock::release')
+            components.forEach((component) => {
+                if (gone.some((page) => page.el.contains(component.el))) {
+                    return
+                }
+
+                component.$wire.$dispatchSelf('fllock::release')
+            })
         }
 
         document.addEventListener('livewire:navigating', release)

@@ -15,13 +15,20 @@ there until it expired, minutes during which nobody else could edit a record its
 had already walked away from. Nothing is unloading, so the release is an ordinary
 Livewire request and it completes normally.
 
-The release goes to each component on the page, not as a broadcast, so a page whose
-record was just deleted can be skipped. Delete on an edit page redirects, and a release
-sent to that page on the way out could not be served: the record is gone, Filament
-refuses to hydrate the page, and the request 500s before any listener runs. The lock was
-deleted with the record, so there was nothing to release anyway. The observer reads that
-off the component's snapshot, where Livewire writes a model that no longer exists as
-`null`.
+The release goes to each component on the page, not as a broadcast, so a component that
+cannot take one does not stop the others getting theirs: a widget whose optional record
+is simply unset no longer keeps the page's lock until it expires. A component that does
+not listen for the release sends no request. The releases still go out as one pooled
+Livewire request.
+
+A component whose record is null is skipped, together with every component nested
+inside it. Delete on an edit page redirects, and a release sent to that page on the way
+out could not be served: the record is gone, Filament refuses to hydrate the page (a 500)
+or its relation managers (a 404), and Livewire draws its error modal. Filament sets the
+page's record to null after the delete; the relation managers were not part of that
+request and still hold the old owner record in their snapshots, so they are found by
+rendering inside the page. The lock was deleted with the record, so there was nothing to
+release anyway. A create page has a null record too and holds no lock.
 
 A real unload, meaning a closed tab or a full page load, is best effort. The request may
 not survive it. That is what the timeout is for.
